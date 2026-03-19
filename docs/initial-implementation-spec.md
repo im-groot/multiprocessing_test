@@ -8,9 +8,9 @@
 
 - カメラフレームの取得
 - センサデータの取得
-- matplotlib によるリアルタイム可視化
+- DearPyGui によるリアルタイム可視化
 
-この実装では macOS 上での安定性を優先します。そのため、matplotlib の描画はメインプロセスに残し、データ生成側のみを子プロセスへ分離します。
+この実装では macOS 上での安定性を優先します。そのため、DearPyGui の描画はメインプロセスに残し、データ生成側のみを子プロセスへ分離します。
 
 ## スコープ
 
@@ -36,7 +36,7 @@
 初回実装では、3 つの実行単位を使います。
 
 - メインプロセス
-  GUI、matplotlib のイベントループ、Queue の消費、終了処理を担います
+  GUI、DearPyGui のレンダーループ、Queue の消費、終了処理を担います
 - カメラ worker プロセス
   OpenCV からフレームを読み取り、最新フレームを camera queue に投入します
 - センサ worker プロセス
@@ -72,20 +72,20 @@ flowchart LR
 
 ### メインプロセス
 
-matplotlib を操作できるのはメインプロセスだけです。
+DearPyGui を操作できるのはメインプロセスだけです。
 
 責務:
 
 - Queue と共有 stop event を生成する
 - spawn コンテキストで子プロセスを起動する
-- matplotlib の Figure と animation ループを保持する
+- DearPyGui の window、texture、plot 更新ループを保持する
 - 各 Queue から最新の利用可能データを読み取る
 - 画像パネルとセンサ履歴プロットを更新する
 - ウィンドウクローズやシグナル受信時に子プロセスを終了する
 
 この構成にした理由:
 
-- macOS では GUI フレームワークや matplotlib バックエンドはメインプロセスに置いた方が安定しやすい
+- macOS では GUI フレームワークはメインプロセスに置いた方が安定しやすい
 - データ生成側だけを子プロセスへ分離しても、multiprocessing と複数 Queue の利用は十分に実証できる
 
 ### カメラ worker
@@ -94,7 +94,7 @@ matplotlib を操作できるのはメインプロセスだけです。
 
 - OpenCV で実カメラを開けるか試す
 - フレームを設定済みの幅と高さにリサイズする
-- matplotlib 用に BGR から RGB へ変換する
+- DearPyGui のテクスチャ表示用に BGR から RGB へ変換する
 - 最新フレームを camera queue に書き込む
 - 起動結果や失敗状態を status queue へ通知する
 - 実カメラが使えない場合は、疑似アニメーションフレームへフォールバックする
@@ -185,7 +185,7 @@ sequenceDiagram
 意味:
 
 - timestamp は time.time による wall-clock time
-- frame は matplotlib にそのまま渡せるサイズの 3 チャネル RGB 画像
+- frame は DearPyGui のテクスチャへ変換しやすいサイズの 3 チャネル RGB 画像
 - source は、実カメラ由来かフォールバックの疑似生成かを示す
 
 ### Sensor queue の payload
@@ -204,7 +204,7 @@ sequenceDiagram
 
 ### Status queue の payload
 
-status queue は、プロットタイトルに簡潔に表示するための worker 状態情報を運びます。
+status queue は、GUI 上の状態表示に簡潔に反映するための worker 状態情報を運びます。
 
 ```python
 {
@@ -217,7 +217,7 @@ status queue は、プロットタイトルに簡潔に表示するための wor
 
 ## 描画レイアウト
 
-Figure は縦に 2 つのパネルで構成します。
+GUI は縦に 2 つの主要領域で構成します。
 
 - 上段パネル
   最新のカメラフレーム
@@ -228,7 +228,7 @@ Figure は縦に 2 つのパネルで構成します。
 
 ```mermaid
 flowchart TD
-    Figure[Matplotlib Figure]
+    Figure[DearPyGui Window]
     Figure --> CameraPanel[Top panel: latest RGB frame]
     Figure --> SensorPanel[Bottom panel: time-series lines]
     SensorPanel --> TempLine[temperature line]
@@ -259,7 +259,7 @@ flowchart TD
 
 終了トリガーは次のいずれかです。
 
-- matplotlib ウィンドウを閉じる
+- DearPyGui ウィンドウを閉じる
 - SIGINT または SIGTERM を受信する
 
 終了シーケンス:
@@ -297,7 +297,7 @@ sequenceDiagram
 
 元の問題設定では描画責務の分離にも触れていますが、初回実装では描画をメインプロセスに残しています。理由は次の通りです。
 
-- macOS では matplotlib の GUI バックエンドはメインプロセスに置いた方が安定しやすい
+- macOS では DearPyGui の GUI ループはメインプロセスに置いた方が安定しやすい
 - データ生成側を分離するだけでも multiprocessing の効果は十分に確認できる
 - 初回実装の複雑さを抑え、デバッグしやすくできる
 
@@ -329,8 +329,8 @@ uv run main.py
 確認できたこと:
 
 - アプリケーションは正常に起動する
-- matplotlib のウィンドウが開いて動作する
-- 非 ASCII の status message によるフォント警告が出たため、現在は plot title 用の status message を ASCII に統一している
+- DearPyGui のウィンドウが開いて動作する
+- GUI 上でカメラ状態とセンサ状態が継続更新される
 
 ## ソースファイルとの対応
 
@@ -341,6 +341,6 @@ uv run main.py
 - [mp_demo/workers.py](mp_demo/workers.py)
   camera worker、sensor worker、Queue への投入方針、フォールバック用疑似カメラ生成
 - [mp_demo/plotter.py](mp_demo/plotter.py)
-  Queue の drain、ローリング履歴管理、Figure 更新ロジック
+  Queue の drain、ローリング履歴管理、DearPyGui の画面更新ロジック
 - [mp_demo/config.py](mp_demo/config.py)
   実行時デフォルト設定

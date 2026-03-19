@@ -5,8 +5,7 @@ import time
 from collections import deque
 from typing import Any
 
-import matplotlib.pyplot as plt
-from matplotlib.animation import FuncAnimation
+import dearpygui.dearpygui as dpg
 import numpy as np
 
 from mp_demo.config import AppConfig
@@ -20,25 +19,6 @@ class LivePlotter:
         self.stop_event = stop_event
         self.config = config
 
-        self.fig, (self.camera_ax, self.sensor_ax) = plt.subplots(2, 1, figsize=(10, 8))
-        manager = getattr(self.fig.canvas, "manager", None)
-        if manager is not None and hasattr(manager, "set_window_title"):
-            manager.set_window_title("Multiprocessing Camera + Sensor Demo")
-        self.fig.subplots_adjust(hspace=0.35)
-
-        initial_frame = np.zeros((config.camera_height, config.camera_width, 3), dtype=np.uint8)
-        self.image_artist = self.camera_ax.imshow(initial_frame)
-        self.camera_ax.set_title("Camera stream")
-        self.camera_ax.axis("off")
-
-        self.sensor_ax.set_title("Sensor values")
-        self.sensor_ax.set_xlabel("Elapsed seconds")
-        self.sensor_ax.set_ylabel("Value")
-        self.sensor_ax.grid(True, alpha=0.3)
-        self.temperature_line, = self.sensor_ax.plot([], [], label="temperature")
-        self.vibration_line, = self.sensor_ax.plot([], [], label="vibration")
-        self.sensor_ax.legend(loc="upper right")
-
         self.start_time = time.time()
         self.time_history: deque[float] = deque()
         self.temperature_history: deque[float] = deque()
@@ -48,26 +28,72 @@ class LivePlotter:
         self.latest_status_message = "starting..."
         self.latest_camera_timestamp = 0.0
         self.latest_sensor_timestamp = 0.0
-        self.animation: FuncAnimation | None = None
 
-        self.fig.canvas.mpl_connect("close_event", self._on_close)
+        self.texture_tag = "camera_texture"
+        self.camera_status_tag = "camera_status_text"
+        self.sensor_status_tag = "sensor_status_text"
+        self.temperature_series_tag = "temperature_series"
+        self.vibration_series_tag = "vibration_series"
+        self.sensor_x_axis_tag = "sensor_x_axis"
+        self.sensor_y_axis_tag = "sensor_y_axis"
+
+        self.initial_texture = self._frame_to_texture(
+            np.zeros((config.camera_height, config.camera_width, 3), dtype=np.uint8)
+        )
 
     def run(self) -> None:
-        self.animation = FuncAnimation(
-            self.fig,
-            self._update,
-            interval=self.config.plot_interval_ms,
-            cache_frame_data=False,
-        )
-        plt.show()
+        dpg.create_context()
+        try:
+            self._build_ui()
+            dpg.create_viewport(
+                title="Multiprocessing Camera + Sensor Demo",
+                width=1040,
+                height=820,
+            )
+            dpg.setup_dearpygui()
+            dpg.show_viewport()
 
-    def _update(self, _frame_index: int) -> list[Any]:
+            while dpg.is_dearpygui_running() and not self.stop_event.is_set():
+                self._update()
+                dpg.render_dearpygui_frame()
+        finally:
+            self.stop_event.set()
+            dpg.destroy_context()
+
+    def _build_ui(self) -> None:
+        with dpg.texture_registry(show=False):
+            dpg.add_dynamic_texture(
+                width=self.config.camera_width,
+                height=self.config.camera_height,
+                default_value=self.initial_texture,
+                tag=self.texture_tag,
+            )
+
+        with dpg.window(
+            label="Multiprocessing Camera + Sensor Demo",
+            tag="main_window",
+            width=1024,
+            height=768,
+            no_collapse=True,
+            on_close=self._on_close,
+        ):
+            dpg.add_text("Camera stream", tag=self.camera_status_tag)
+            dpg.add_image(self.texture_tag, width=960, height=540)
+            dpg.add_spacer(height=8)
+            dpg.add_text("Sensor stream", tag=self.sensor_status_tag)
+            with dpg.plot(label="Sensor values", height=220, width=-1):
+                dpg.add_plot_legend()
+                dpg.add_plot_axis(dpg.mvXAxis, label="Elapsed seconds", tag=self.sensor_x_axis_tag)
+                with dpg.plot_axis(dpg.mvYAxis, label="Value", tag=self.sensor_y_axis_tag):
+                    dpg.add_line_series([], [], label="temperature", tag=self.temperature_series_tag)
+                    dpg.add_line_series([], [], label="vibration", tag=self.vibration_series_tag)
+
+    def _update(self) -> None:
         self._drain_status_queue()
         self._drain_camera_queue()
         self._drain_sensor_queue()
-        self._refresh_sensor_axes()
-        self._refresh_titles()
-        return [self.image_artist, self.temperature_line, self.vibration_line]
+        self._refresh_sensor_plot()
+        self._refresh_labels()
 
     def _drain_camera_queue(self) -> None:
         latest_item = None
@@ -82,7 +108,7 @@ class LivePlotter:
 
         self.latest_camera_timestamp = latest_item["timestamp"]
         self.latest_camera_source = latest_item.get("source", "unknown")
-        self.image_artist.set_data(latest_item["frame"])
+        dpg.set_value(self.texture_tag, self._frame_to_texture(latest_item["frame"]))
 
     def _drain_sensor_queue(self) -> None:
         while True:
@@ -103,9 +129,6 @@ class LivePlotter:
             self.temperature_history.popleft()
             self.vibration_history.popleft()
 
-        self.temperature_line.set_data(self.time_history, self.temperature_history)
-        self.vibration_line.set_data(self.time_history, self.vibration_history)
-
     def _drain_status_queue(self) -> None:
         latest_status = None
         while True:
@@ -117,25 +140,33 @@ class LivePlotter:
         if latest_status is not None:
             self.latest_status_message = latest_status["message"]
 
-    def _refresh_sensor_axes(self) -> None:
+    def _refresh_sensor_plot(self) -> None:
+        time_values = list(self.time_history)
+        temperature_values = list(self.temperature_history)
+        vibration_values = list(self.vibration_history)
+        dpg.set_value(self.temperature_series_tag, [time_values, temperature_values])
+        dpg.set_value(self.vibration_series_tag, [time_values, vibration_values])
+
         if self.time_history:
             x_max = self.time_history[-1]
             x_min = max(0.0, x_max - self.config.history_seconds)
-            self.sensor_ax.set_xlim(x_min, max(self.config.history_seconds, x_max))
+            dpg.set_axis_limits(self.sensor_x_axis_tag, x_min, max(self.config.history_seconds, x_max))
 
             y_values = list(self.temperature_history) + list(self.vibration_history)
             y_min = min(y_values) - 0.5
             y_max = max(y_values) + 0.5
             if y_min == y_max:
                 y_max += 1.0
-            self.sensor_ax.set_ylim(y_min, y_max)
+            dpg.set_axis_limits(self.sensor_y_axis_tag, y_min, y_max)
 
-    def _refresh_titles(self) -> None:
-        self.camera_ax.set_title(
-            f"Camera stream ({self.latest_camera_source}) | last frame age: {self._age_seconds(self.latest_camera_timestamp):.2f}s"
+    def _refresh_labels(self) -> None:
+        dpg.set_value(
+            self.camera_status_tag,
+            f"Camera stream ({self.latest_camera_source}) | last frame age: {self._age_seconds(self.latest_camera_timestamp):.2f}s",
         )
-        self.sensor_ax.set_title(
-            f"Sensor values | last sample age: {self._age_seconds(self.latest_sensor_timestamp):.2f}s | {self.latest_status_message}"
+        dpg.set_value(
+            self.sensor_status_tag,
+            f"Sensor values | last sample age: {self._age_seconds(self.latest_sensor_timestamp):.2f}s | {self.latest_status_message}",
         )
 
     def _age_seconds(self, timestamp: float) -> float:
@@ -143,5 +174,11 @@ class LivePlotter:
             return 0.0
         return max(0.0, time.time() - timestamp)
 
-    def _on_close(self, _event: Any) -> None:
+    def _frame_to_texture(self, frame: np.ndarray) -> list[float]:
+        normalized = np.asarray(frame, dtype=np.float32) / 255.0
+        alpha_channel = np.ones((normalized.shape[0], normalized.shape[1], 1), dtype=np.float32)
+        rgba_frame = np.concatenate((normalized, alpha_channel), axis=2)
+        return rgba_frame.reshape(-1).tolist()
+
+    def _on_close(self, _sender: Any, _app_data: Any = None) -> None:
         self.stop_event.set()
