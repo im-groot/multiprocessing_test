@@ -1,46 +1,46 @@
-# Initial Implementation Specification
+# 初回実装仕様書
 
-## Overview
+## 概要
 
-This document defines the first runnable implementation of the multiprocessing demo application in this repository.
+このドキュメントでは、このリポジトリに含まれる multiprocessing デモアプリケーションの、最初に動作する実装仕様を定義します。
 
-The objective of the first implementation is to prove that the following responsibilities can run at the same time without blocking each other:
+初回実装の目的は、次の責務を互いにブロックせず同時に動かせることを確認することです。
 
-- camera frame acquisition
-- sensor data acquisition
-- real-time visualization with matplotlib
+- カメラフレームの取得
+- センサデータの取得
+- matplotlib によるリアルタイム可視化
 
-The implementation prioritizes stability on macOS. For that reason, matplotlib rendering stays in the main process, and only the data producers are moved to child processes.
+この実装では macOS 上での安定性を優先します。そのため、matplotlib の描画はメインプロセスに残し、データ生成側のみを子プロセスへ分離します。
 
-## Scope
+## スコープ
 
-### Included
+### 対象に含めるもの
 
-- one camera acquisition worker process
-- one sensor generation worker process
-- one main process for plotting and lifecycle control
-- multiple multiprocessing queues for independent data channels
-- graceful shutdown using a shared stop event
-- fallback from physical camera to synthetic camera frames
+- 1 つのカメラ取得 worker プロセス
+- 1 つのセンサ生成 worker プロセス
+- 描画とライフサイクル制御を担う 1 つのメインプロセス
+- 独立したデータチャネルごとの複数の multiprocessing Queue
+- 共有 stop event を使った正常終了
+- 実カメラから疑似カメラフレームへのフォールバック
 
-### Excluded
+### 対象に含めないもの
 
-- real sensor hardware integration
-- persistent storage of frames or sensor values
-- image processing pipelines beyond resize and color conversion
-- shared memory optimization
-- remote communication over sockets or serial ports
+- 実センサハードウェアとの接続
+- フレームやセンサ値の永続保存
+- リサイズと色変換を超える画像処理パイプライン
+- shared memory を使った最適化
+- ソケットやシリアルポートを使ったリモート通信
 
-## Runtime Architecture
+## 実行時アーキテクチャ
 
-The initial implementation uses three active execution units.
+初回実装では、3 つの実行単位を使います。
 
-- main process
-  owns the GUI, matplotlib event loop, queue draining, and shutdown handling
-- camera worker process
-  reads frames from OpenCV and pushes the latest frame to the camera queue
-- sensor worker process
-  generates synthetic sensor values and pushes time-series samples to the sensor queue
+- メインプロセス
+  GUI、matplotlib のイベントループ、Queue の消費、終了処理を担います
+- カメラ worker プロセス
+  OpenCV からフレームを読み取り、最新フレームを camera queue に投入します
+- センサ worker プロセス
+  疑似センサ値を生成し、時系列サンプルを sensor queue に投入します
 
 ```mermaid
 flowchart LR
@@ -68,78 +68,78 @@ flowchart LR
     Shutdown --> Sensor
 ```
 
-## Process Responsibilities
+## プロセスごとの責務
 
-### Main process
+### メインプロセス
 
-The main process is the only process allowed to interact with matplotlib.
+matplotlib を操作できるのはメインプロセスだけです。
 
-Responsibilities:
+責務:
 
-- create queues and the shared stop event
-- start child processes with the spawn context
-- own the matplotlib figure and animation loop
-- read the latest available data from each queue
-- update the image panel and sensor history plot
-- terminate child processes on window close or signal reception
+- Queue と共有 stop event を生成する
+- spawn コンテキストで子プロセスを起動する
+- matplotlib の Figure と animation ループを保持する
+- 各 Queue から最新の利用可能データを読み取る
+- 画像パネルとセンサ履歴プロットを更新する
+- ウィンドウクローズやシグナル受信時に子プロセスを終了する
 
-Reasoning:
+この構成にした理由:
 
-- on macOS, GUI frameworks and matplotlib backends are more reliable when they remain in the main process
-- isolating producers in child processes still demonstrates multiprocessing and multiple queue usage
+- macOS では GUI フレームワークや matplotlib バックエンドはメインプロセスに置いた方が安定しやすい
+- データ生成側だけを子プロセスへ分離しても、multiprocessing と複数 Queue の利用は十分に実証できる
 
-### Camera worker
+### カメラ worker
 
-Responsibilities:
+責務:
 
-- try to open a physical camera with OpenCV
-- resize the frame to the configured width and height
-- convert the frame from BGR to RGB for matplotlib
-- write the latest frame to the camera queue
-- report startup or failure status through the status queue
-- fall back to a synthetic animated frame source if the physical camera is unavailable
+- OpenCV で実カメラを開けるか試す
+- フレームを設定済みの幅と高さにリサイズする
+- matplotlib 用に BGR から RGB へ変換する
+- 最新フレームを camera queue に書き込む
+- 起動結果や失敗状態を status queue へ通知する
+- 実カメラが使えない場合は、疑似アニメーションフレームへフォールバックする
 
-Behavioral rules:
+動作ルール:
 
-- frame rate is limited by configuration
-- if the camera queue is full, the oldest item is discarded and the newest frame is kept
-- on frame capture failure, the worker retries after a short wait
+- フレームレートは設定値で制限する
+- camera queue が満杯なら最古の要素を捨て、最新フレームを保持する
+- フレーム取得に失敗した場合は、短い待機のあと再試行する
 
-### Sensor worker
+### センサ worker
 
-Responsibilities:
+責務:
 
-- generate synthetic sensor values at a fixed sampling rate
-- publish timestamped values to the sensor queue
-- report worker startup through the status queue
+- 一定周期で疑似センサ値を生成する
+- タイムスタンプ付きの値を sensor queue に送る
+- worker の起動状態を status queue に通知する
 
-The first implementation emits two series:
+初回実装では次の 2 系列を出力します。
 
 - temperature
 - vibration
 
-The values are generated from deterministic waveforms plus small random noise so that the plot has visible motion but remains easy to understand.
+値は、決定的な波形に小さなランダムノイズを重ねて生成します。これにより、プロットは十分に動きが見えつつ、挙動を理解しやすく保てます。
 
-## Inter-Process Communication
+## プロセス間通信
 
-The application intentionally uses multiple queues instead of a single mixed queue. This keeps each data stream independent and makes backpressure easier to reason about.
+このアプリケーションでは、1 本の混在 Queue ではなく、複数 Queue を意図的に使います。こうすることで各データストリームを独立に扱え、バックプレッシャーも整理しやすくなります。
 
-### Queues
+### Queue
 
 - camera_queue
-  carries camera frames
+  カメラフレームを運ぶ
 - sensor_queue
-  carries sensor samples
+  センササンプルを運ぶ
 - status_queue
-  carries worker status messages for display
+  表示用の worker ステータスメッセージを運ぶ
 
-### Queue policy
+### Queue の運用方針
 
-The implementation uses a latest-value strategy.
+この実装では、最新値優先の戦略を採用します。
 
-- camera_queue is small because old frames lose value quickly in a real-time viewer
-- when a queue is full, the oldest item is dropped before the newest item is inserted
-- the plotting side drains each queue and uses only the most recent camera frame and all recent sensor samples
+- camera_queue は、リアルタイムビューアでは古いフレームの価値が低いため小さく保つ
+- Queue が満杯なら、最古の要素を捨ててから最新要素を入れる
+- 描画側では各 Queue を drain し、カメラは最新フレームのみ、センサは直近サンプル群を反映する
 
 ```mermaid
 sequenceDiagram
@@ -168,11 +168,11 @@ sequenceDiagram
     end
 ```
 
-## Data Contracts
+## データ契約
 
-### Camera queue payload
+### Camera queue の payload
 
-The camera worker sends a dictionary with the following structure.
+カメラ worker は次の構造の辞書を送ります。
 
 ```python
 {
@@ -182,15 +182,15 @@ The camera worker sends a dictionary with the following structure.
 }
 ```
 
-Semantics:
+意味:
 
-- timestamp is wall-clock time from time.time
-- frame is a 3-channel RGB image sized for direct use by matplotlib
-- source identifies whether the frame came from a physical camera or the fallback generator
+- timestamp は time.time による wall-clock time
+- frame は matplotlib にそのまま渡せるサイズの 3 チャネル RGB 画像
+- source は、実カメラ由来かフォールバックの疑似生成かを示す
 
-### Sensor queue payload
+### Sensor queue の payload
 
-The sensor worker sends a dictionary with the following structure.
+センサ worker は次の構造の辞書を送ります。
 
 ```python
 {
@@ -202,9 +202,9 @@ The sensor worker sends a dictionary with the following structure.
 }
 ```
 
-### Status queue payload
+### Status queue の payload
 
-The status queue carries worker state information intended for simple human-readable display in the plot title.
+status queue は、プロットタイトルに簡潔に表示するための worker 状態情報を運びます。
 
 ```python
 {
@@ -215,16 +215,16 @@ The status queue carries worker state information intended for simple human-read
 }
 ```
 
-## Plot Layout
+## 描画レイアウト
 
-The figure contains two vertically stacked panels.
+Figure は縦に 2 つのパネルで構成します。
 
-- upper panel
-  latest camera frame
-- lower panel
-  rolling time-series plot for temperature and vibration
+- 上段パネル
+  最新のカメラフレーム
+- 下段パネル
+  temperature と vibration のローリング時系列プロット
 
-The sensor panel keeps only a bounded history window defined by configuration. Older samples are removed as new samples arrive.
+センサパネルでは、設定で定義された履歴ウィンドウのみを保持します。新しいサンプルが追加されるたびに、古いサンプルは削除されます。
 
 ```mermaid
 flowchart TD
@@ -236,11 +236,11 @@ flowchart TD
     SensorPanel --> HistoryWindow[rolling history window]
 ```
 
-## Configuration
+## 設定
 
-The initial implementation uses a static configuration object.
+初回実装では、静的な設定オブジェクトを使います。
 
-Current defaults:
+現在のデフォルト値:
 
 - camera queue size: 2
 - sensor queue size: 32
@@ -251,24 +251,24 @@ Current defaults:
 - plot update interval: 100 ms
 - sensor history window: 20 seconds
 
-These defaults were selected to keep CPU load modest while still making the asynchronous behavior visible.
+これらの値は、CPU 負荷を抑えつつ、非同期動作が十分に見えるように選定しています。
 
-## Shutdown Behavior
+## 終了動作
 
-The application uses a shared stop event for cooperative shutdown.
+アプリケーションは、協調的な終了のために共有 stop event を使います。
 
-Shutdown is triggered by either of the following:
+終了トリガーは次のいずれかです。
 
-- closing the matplotlib window
-- receiving SIGINT or SIGTERM
+- matplotlib ウィンドウを閉じる
+- SIGINT または SIGTERM を受信する
 
-Termination sequence:
+終了シーケンス:
 
-1. set the shared stop event
-2. let workers exit their loops
-3. join each process with a timeout
-4. terminate any still-running process
-5. close queues and join queue threads
+1. 共有 stop event を立てる
+2. worker がループを抜けるのを待つ
+3. 各プロセスをタイムアウト付きで join する
+4. まだ動作中のプロセスがあれば terminate する
+5. Queue を閉じ、Queue thread を join する
 
 ```mermaid
 sequenceDiagram
@@ -291,56 +291,56 @@ sequenceDiagram
     Main->>Main: close queues
 ```
 
-## Design Rationale
+## 設計上の判断理由
 
-### Why plotting is not a child process
+### なぜ描画を子プロセスにしていないのか
 
-Even though the original problem statement mentions separating the plotting role, the first implementation keeps plotting in the main process because:
+元の問題設定では描画責務の分離にも触れていますが、初回実装では描画をメインプロセスに残しています。理由は次の通りです。
 
-- matplotlib GUI backends are more stable in the main process on macOS
-- the multiprocessing part is still demonstrated by separating the data producers
-- this reduces initial complexity and makes debugging simpler
+- macOS では matplotlib の GUI バックエンドはメインプロセスに置いた方が安定しやすい
+- データ生成側を分離するだけでも multiprocessing の効果は十分に確認できる
+- 初回実装の複雑さを抑え、デバッグしやすくできる
 
-This is a deliberate tradeoff for the first working version, not a limitation of the long-term architecture.
+これは、最初に動く版を成立させるための意図的なトレードオフであり、長期的なアーキテクチャ上の制約を意味するものではありません。
 
-### Why synthetic data is included
+### なぜ疑似データを含めているのか
 
-The goal of the first implementation is reproducibility.
+初回実装の目的は再現性の確保です。
 
-- the demo should run even without physical hardware
-- synthetic sensor data keeps the plot active for verification
-- synthetic camera frames provide a deterministic fallback path when OpenCV cannot open a device
+- 物理ハードウェアがなくてもデモを動かせるようにするため
+- 疑似センサデータでプロットが継続的に動作することを確認するため
+- OpenCV でデバイスを開けない場合でも、疑似カメラフレームでフォールバック経路を保証するため
 
-## Known Limitations
+## 既知の制約
 
-- camera frames are copied through multiprocessing queues, so this design is not intended for high-resolution high-fps workloads
-- sensor input is synthetic only in the first version
-- status messages are last-value only and not persisted
-- there is no command-line configuration yet
+- カメラフレームは multiprocessing Queue 経由でコピーされるため、高解像度かつ高 fps の用途には向かない
+- センサ入力は初回版では疑似データのみ
+- status message は最新値のみで、永続化しない
+- まだコマンドライン設定には対応していない
 
-## Validation Status
+## 検証状況
 
-The current implementation has been run with the command below and exited successfully.
+現在の実装は、次のコマンドで実行し、正常に終了することを確認しています。
 
 ```bash
 uv run main.py
 ```
 
-Observed behavior:
+確認できたこと:
 
-- the application starts successfully
-- matplotlib opens and runs
-- there were font warnings caused by non-ASCII status messages, so the implementation now uses ASCII status messages for plot titles
+- アプリケーションは正常に起動する
+- matplotlib のウィンドウが開いて動作する
+- 非 ASCII の status message によるフォント警告が出たため、現在は plot title 用の status message を ASCII に統一している
 
-## Mapping To Source Files
+## ソースファイルとの対応
 
 - [main.py](main.py)
-  thin entry point
+  薄いエントリポイント
 - [mp_demo/app.py](mp_demo/app.py)
-  process creation, queue creation, signal handling, shutdown flow
+  プロセス生成、Queue 生成、シグナル処理、終了フロー
 - [mp_demo/workers.py](mp_demo/workers.py)
-  camera worker, sensor worker, queue insertion policy, fallback camera generation
+  camera worker、sensor worker、Queue への投入方針、フォールバック用疑似カメラ生成
 - [mp_demo/plotter.py](mp_demo/plotter.py)
-  queue draining, rolling history management, figure update logic
+  Queue の drain、ローリング履歴管理、Figure 更新ロジック
 - [mp_demo/config.py](mp_demo/config.py)
-  runtime defaults
+  実行時デフォルト設定
