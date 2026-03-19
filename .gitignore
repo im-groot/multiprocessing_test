@@ -8,3 +8,7 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Recording outputs
+records/
+records_test/

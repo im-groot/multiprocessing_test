@@ -9,14 +9,24 @@ import dearpygui.dearpygui as dpg
 import numpy as np
 
 from mp_demo.config import AppConfig
+from mp_demo.recording import RecordingController
 
 
 class LivePlotter:
-    def __init__(self, camera_queue: Any, sensor_queue: Any, status_queue: Any, stop_event: Any, config: AppConfig) -> None:
+    def __init__(
+        self,
+        camera_queue: Any,
+        sensor_queue: Any,
+        status_queue: Any,
+        stop_event: Any,
+        recording_controller: RecordingController,
+        config: AppConfig,
+    ) -> None:
         self.camera_queue = camera_queue
         self.sensor_queue = sensor_queue
         self.status_queue = status_queue
         self.stop_event = stop_event
+        self.recording_controller = recording_controller
         self.config = config
 
         self.start_time = time.time()
@@ -36,6 +46,9 @@ class LivePlotter:
         self.vibration_series_tag = "vibration_series"
         self.sensor_x_axis_tag = "sensor_x_axis"
         self.sensor_y_axis_tag = "sensor_y_axis"
+        self.recording_status_tag = "recording_status_text"
+        self.recording_button_tag = "start_recording_button"
+        self.stop_recording_button_tag = "stop_recording_button"
 
         self.initial_texture = self._frame_to_texture(
             np.zeros((config.camera_height, config.camera_width, 3), dtype=np.uint8)
@@ -77,6 +90,11 @@ class LivePlotter:
             no_collapse=True,
             on_close=self._on_close,
         ):
+            with dpg.group(horizontal=True):
+                dpg.add_button(label="Start recording", tag=self.recording_button_tag, callback=self._start_recording)
+                dpg.add_button(label="Stop recording", tag=self.stop_recording_button_tag, callback=self._stop_recording)
+            dpg.add_text(self.recording_controller.status_text, tag=self.recording_status_tag)
+            dpg.add_spacer(height=8)
             dpg.add_text("Camera stream", tag=self.camera_status_tag)
             dpg.add_image(self.texture_tag, width=960, height=540)
             dpg.add_spacer(height=8)
@@ -94,6 +112,7 @@ class LivePlotter:
         self._drain_sensor_queue()
         self._refresh_sensor_plot()
         self._refresh_labels()
+        self._refresh_recording_controls()
 
     def _drain_camera_queue(self) -> None:
         latest_item = None
@@ -169,6 +188,11 @@ class LivePlotter:
             f"Sensor values | last sample age: {self._age_seconds(self.latest_sensor_timestamp):.2f}s | {self.latest_status_message}",
         )
 
+    def _refresh_recording_controls(self) -> None:
+        dpg.set_value(self.recording_status_tag, self.recording_controller.status_text)
+        dpg.configure_item(self.recording_button_tag, enabled=not self.recording_controller.is_recording)
+        dpg.configure_item(self.stop_recording_button_tag, enabled=self.recording_controller.is_recording)
+
     def _age_seconds(self, timestamp: float) -> float:
         if timestamp <= 0.0:
             return 0.0
@@ -182,3 +206,15 @@ class LivePlotter:
 
     def _on_close(self, _sender: Any, _app_data: Any = None) -> None:
         self.stop_event.set()
+
+    def _start_recording(self, _sender: Any, _app_data: Any) -> None:
+        success, message = self.recording_controller.start_recording()
+        self.recording_controller.status_text = message
+        if success:
+            self._refresh_recording_controls()
+
+    def _stop_recording(self, _sender: Any, _app_data: Any) -> None:
+        success, message = self.recording_controller.stop_recording()
+        self.recording_controller.status_text = message
+        if success:
+            self._refresh_recording_controls()
