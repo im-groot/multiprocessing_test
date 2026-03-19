@@ -11,6 +11,7 @@ from mp_demo.config import AppConfig
 
 
 def put_latest(message_queue: Any, item: dict[str, Any]) -> None:
+    # Attempt to put the item without blocking. If the queue is full, remove one item and try again.
     try:
         message_queue.put_nowait(item)
         return
@@ -49,6 +50,7 @@ def camera_worker(
     try:
         import cv2
     except ImportError:
+        # OpenCV is not available. Emit a warning and fall back to synthetic camera.
         put_latest(
             status_queue,
             {
@@ -63,6 +65,7 @@ def camera_worker(
 
     capture = _open_camera_capture(cv2, config)
     if capture is None:
+        # Physical camera could not be opened. Emit a warning and fall back to synthetic camera.
         put_latest(
             status_queue,
             {

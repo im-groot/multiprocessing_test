@@ -86,3 +86,4 @@ python main.py
 ## 詳細仕様
 
 - 初回実装の詳細仕様は [docs/initial-implementation-spec.md](docs/initial-implementation-spec.md) を参照してください。
+- recorder_worker の詳細は [docs/recorder-worker.md](docs/recorder-worker.md) を参照してください。
